@@ -29,7 +29,9 @@ jobs:
         ./antman --patch=glibc
 
     - name: Configure and Build Kernel
+      id: build
       run: |
+        set -o pipefail
         export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
         export ARCH=arm64
         export SUBARCH=arm64
@@ -75,7 +77,44 @@ jobs:
           LLVM=1 \
           LLVM_IAS=1 \
           CC=clang \
-          Image.gz-dtb
+          OBJDUMP=aarch64-linux-gnu-objdump \
+          "KCFLAGS=-Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types" \
+          Image.gz-dtb 2>&1 | tee build.log
+
+    - name: Summarize Build Errors
+      if: failure()
+      run: |
+        python3 - <<'PYEOF'
+        import os, re
+
+        lines = open('build.log', errors='replace').read().splitlines() if os.path.exists('build.log') else []
+        clean = [l for l in lines if 'Broken pipe' not in l]
+        err_re = re.compile(r'(?:fatal error:|: error:|ld\.lld: error:|LLVM ERROR:)')
+        make_re = re.compile(r'\*\*\*.*Error \d+')
+        idx = [i for i, l in enumerate(clean) if err_re.search(l)]
+        parts = []
+        if idx:
+            parts.append('Found {} compiler/linker error line(s):'.format(len(idx)))
+            shown = set()
+            count = 0
+            for i in idx:
+                if i in shown or count >= 10:
+                    continue
+                parts.append('\n'.join(clean[max(0, i - 2):min(len(clean), i + 8)]))
+                shown.update(range(max(0, i - 2), min(len(clean), i + 8)))
+                count += 1
+        else:
+            parts.append('No compiler error lines matched; tail of build log:' if clean else 'No build.log found (failure before compile).')
+            parts.append('\n'.join(clean[-60:]))
+        mk = [l for l in clean if make_re.search(l)]
+        if mk:
+            parts.append('Make failures:\n' + '\n'.join(mk[-10:]))
+        body = '\n\n---\n\n'.join(parts)[:13000]
+        md = '## Build failure summary\n\n```text\n' + body + '\n```\n'
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'w') as f:
+            f.write(md)
+        print(md)
+        PYEOF
 
     - name: Package with AnyKernel3
       run: |
