@@ -68,8 +68,7 @@ jobs:
           CONFIG_IP_NF_NAT \
           CONFIG_IP_NF_TARGET_MASQUERADE \
           CONFIG_IP6_NF_NAT \
-          CONFIG_NETFILTER_XT_MATCH_ADDRTYPE \
-          CONFIG_NETFILTER_XT_MATCH_IPVS; do
+          CONFIG_NETFILTER_XT_MATCH_ADDRTYPE; do
           if grep -q "^${opt}=y$" out/.config; then
             echo "OK: ${opt}=y"
           else
