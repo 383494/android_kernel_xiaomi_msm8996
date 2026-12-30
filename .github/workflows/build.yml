@@ -21,12 +21,18 @@ jobs:
 
     - name: Setup Neutron Clang
       run: |
-        mkdir -p clang
-        cd clang
-        curl -LO "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
-        chmod +x antman
-        ./antman -S
-        ./antman --patch=glibc
+        for i in 1 2 3; do
+          rm -rf clang && mkdir -p clang
+          (
+            cd clang
+            curl -fL --retry 3 --retry-all-errors -o antman "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
+            chmod +x antman
+            ./antman -S && ./antman --patch=glibc
+          ) && break
+          echo "Neutron toolchain setup attempt $i failed, retrying..."
+          sleep 10
+        done
+        test -x clang/bin/clang
 
     - name: Configure and Build Kernel
       id: build
