@@ -387,7 +387,17 @@ struct net *copy_net_ns(unsigned long flags,
 
 	get_user_ns(user_ns);
 
-	mutex_lock(&net_mutex);
+	/*
+	 * Wait interruptibly for net_mutex: if an earlier netns cleanup gets stuck
+	 * in netdev_wait_allrefs() holding net_mutex, netns creators must remain
+	 * killable instead of becoming uninterruptible D-state tasks that wedge
+	 * dockerd/runc permanently.
+	 */
+	if (mutex_lock_interruptible(&net_mutex)) {
+		put_user_ns(user_ns);
+		net_free(net);
+		return ERR_PTR(-EINTR);
+	}
 	rv = setup_net(net, user_ns);
 	if (rv == 0) {
 		rtnl_lock();
