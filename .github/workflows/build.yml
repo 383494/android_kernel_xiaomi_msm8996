@@ -77,7 +77,6 @@ jobs:
           LLVM=1 \
           LLVM_IAS=1 \
           CC=clang \
-          OBJDUMP=aarch64-linux-gnu-objdump \
           "KCFLAGS=-Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types" \
           Image.gz-dtb 2>&1 | tee build.log
 
