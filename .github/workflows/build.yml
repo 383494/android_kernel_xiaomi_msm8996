@@ -1,0 +1,112 @@
+name: Build Gemini Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+    - name: Checkout Source
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+
+    - name: Setup Dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev libxml2-utils bzip2 libbz2-dev libbz2-1.0 libghc-bzlib-dev squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip device-tree-compiler python3 python-is-python3 gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi zstd file wget xz-utils cpio rsync
+
+    - name: Setup Neutron Clang
+      run: |
+        mkdir -p clang
+        cd clang
+        curl -LO "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
+        chmod +x antman
+        ./antman -S
+        ./antman --patch=glibc
+
+    - name: Configure and Build Kernel
+      run: |
+        export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
+        export ARCH=arm64
+        export SUBARCH=arm64
+        export CLANG_TRIPLE=aarch64-linux-gnu-
+        export CROSS_COMPILE=aarch64-linux-gnu-
+        export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+        make O=out vendor/xiaomi/mi8996_defconfig
+        cat arch/arm64/configs/vendor/xiaomi/gemini.config >> out/.config
+        make O=out LLVM=1 LLVM_IAS=1 CC=clang olddefconfig
+
+        echo "=== FINAL CONFIG CHECK ==="
+        for opt in \
+          CONFIG_USB_CONFIGFS_F_HID \
+          CONFIG_SYSVIPC \
+          CONFIG_POSIX_MQUEUE \
+          CONFIG_NAMESPACES \
+          CONFIG_UTS_NS \
+          CONFIG_IPC_NS \
+          CONFIG_PID_NS \
+          CONFIG_CGROUP_DEVICE \
+          CONFIG_CGROUP_PIDS \
+          CONFIG_CGROUP_FREEZER \
+          CONFIG_MEMCG \
+          CONFIG_CPUSETS \
+          CONFIG_VETH \
+          CONFIG_BRIDGE \
+          CONFIG_OVERLAY_FS \
+          CONFIG_IP_NF_NAT \
+          CONFIG_IP_NF_TARGET_MASQUERADE \
+          CONFIG_IP6_NF_NAT \
+          CONFIG_NETFILTER_XT_MATCH_ADDRTYPE \
+          CONFIG_NETFILTER_XT_MATCH_IPVS; do
+          if grep -q "^${opt}=y$" out/.config; then
+            echo "OK: ${opt}=y"
+          else
+            echo "ERROR: ${opt} is not enabled in .config"
+            exit 1
+          fi
+        done
+
+        make -j$(nproc --all) O=out \
+          LLVM=1 \
+          LLVM_IAS=1 \
+          CC=clang \
+          Image.gz-dtb
+
+    - name: Package with AnyKernel3
+      run: |
+        git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git
+        rm -rf AnyKernel3/.git
+
+        cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+        cat <<EOF > AnyKernel3/anykernel.sh
+        # AnyKernel3 Ramdisk Mod Script
+        properties() { '
+        kernel.string=Gemini-Docker-Hidora
+        do.devicecheck=1
+        device.name1=gemini
+        do.modules=0
+        do.systemless=0
+        do.cleanup=1
+        do.cleanuponabort=0
+        '; }
+        BLOCK=auto;
+        IS_SLOT_DEVICE=0;
+        RAMDISK_COMPRESSION=auto;
+        PATCH_VBMETA_FLAG=auto;
+        . tools/ak3-core.sh;
+        split_boot;
+        flash_boot;
+        EOF
+
+        cd AnyKernel3
+        zip -r9 ../Gemini-Docker-Hidora.zip *
+
+    - name: Upload Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: Gemini-Docker-Hidora
+        path: Gemini-Docker-Hidora.zip
